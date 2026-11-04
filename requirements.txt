@@ -1,0 +1,6 @@
+mediapipe==0.10.21
+numpy<2
+pygame>=2.5
+streamlit>=1.33
+streamlit-webrtc>=0.60
+av

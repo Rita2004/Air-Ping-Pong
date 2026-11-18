@@ -1,0 +1,8 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+models/*.task
+models/*.part
+recordings/session*.jsonl
+screenshot*.png

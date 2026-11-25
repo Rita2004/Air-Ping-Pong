@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+models/*.task
+models/*.part
+recordings/session*.jsonl
+screenshot*.png
+calib/
+recordings/jitter_*
+data/gestures/**/video.mp4
+data/gestures/synthetic*/
+data/gestures/*.npz

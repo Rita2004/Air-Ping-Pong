@@ -13,6 +13,8 @@ A computer vision project (2 students). A webcam watches your hand and body; Med
 
 Two processes talking over UDP: the tracker and the game can be developed, tested and replayed separately (`docs/PROTOCOL.md`).
 
+Architecture, with diagrams of the deep learning, computer vision and machine learning stages: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## 1. Install (Windows, PowerShell)
 
 Python 3.12 (the version we use on Windows). From the `game` folder:
@@ -129,7 +131,7 @@ pong3d/                 shared: protocol (PlayerState), UDP transport, mock swin
 tools/                  calibrate, jitter, record_gestures, gesture_data, train_gestures,
                         synth_raw, mock_generate, replay, record, download_models
 tests/                  84 unit tests (protocol, perception, gestures, physics, rules, controls)
-docs/                   PROTOCOL.md (the message), EVALUATION.md (the report plan)
+docs/                   ARCHITECTURE.md (diagrams), PROTOCOL.md (the message), EVALUATION.md (the report plan)
 recordings/             mock PlayerState streams (no webcam needed)
 models/  calib/  data/  reports/    created by the tools (models, calibration, datasets, results)
 ```

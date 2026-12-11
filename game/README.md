@@ -1,3 +1,9 @@
+---
+noteId: "f7c1fd70f53a11f1a8ad91fe1eab1baa"
+tags: []
+
+---
+
 # 3D ping-pong with webcam gestures (INF573)
 
 Dev A builds perception (webcam to `PlayerState`), Dev B builds the game (3D, physics, networking, animation). Both sides only talk through `PlayerState` (spec in [docs/PROTOCOL.md](docs/PROTOCOL.md)), and Dev B works against recorded or synthetic streams until the tracker is ready.

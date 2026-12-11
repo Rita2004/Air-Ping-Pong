@@ -1,3 +1,9 @@
+---
+noteId: "f7d9f240f53a11f1a8ad91fe1eab1baa"
+tags: []
+
+---
+
 # PlayerState protocol, version 1
 
 The single message between perception (Dev A) and the game (Dev B), and later between the two game instances. Source of truth in code: `pong3d/protocol.py`. Any change goes through that file, this doc and `tests/test_protocol.py` in the same commit, approved by both devs.

@@ -24,7 +24,7 @@ conda deactivate                          # only if your prompt shows (base): do
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1                # if refused: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 python -m pip install -r requirements.txt
-python -m unittest discover -s tests -t . # 95 tests, all should pass
+python -m unittest discover -s tests -t . # 102 tests, all should pass
 python -m tools.download_models           # hand and pose models -> models/
 ```
 
@@ -131,7 +131,7 @@ game3d/                 Dev B: the game
 pong3d/                 shared: protocol (PlayerState), UDP transport, mock swing generator
 tools/                  calibrate, jitter, record_gestures, gesture_data, train_gestures,
                         synth_raw, mock_generate, replay, record, download_models
-tests/                  95 unit tests (protocol, perception, gestures, physics, rules, controls, motion)
+tests/                  102 unit tests (protocol, perception, gestures, physics, rules, controls, motion)
 docs/                   ARCHITECTURE.md (diagrams), PROTOCOL.md (the message), EVALUATION.md (the report plan)
 recordings/             mock PlayerState streams (no webcam needed)
 models/  calib/  data/  reports/    created by the tools (models, calibration, datasets, results)

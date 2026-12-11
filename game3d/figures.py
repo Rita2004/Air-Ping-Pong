@@ -208,8 +208,9 @@ class Avatar:
 
         self._legs(dt)
 
-    def _legs(self, dt: float) -> None:
-        # legs: athletic stance, feet planted, a quick step when the body moved too far
+    def _legs(self, dt: float, hip_yaw: float = 0.0) -> None:
+        # legs: athletic stance, feet planted, a quick step when the body moved too far.
+        # hip_yaw turns the hips (mirror mode: the real hip line); the feet stay planted.
         targets = [self._w(sx * 0.24, 0.08, 0.02) for sx in (-1, 1)]
         if self.feet is None:
             self.feet = list(targets)
@@ -220,7 +221,7 @@ class Avatar:
                 self.feet[i] = _smooth(self.feet[i], targets[i], dt, 0.06)
             lift = 0.05 if 0 < self.step_t[i] < 0.15 else 0.0
             foot = (self.feet[i][0], 0.08 + lift, self.feet[i][2])
-            hip = self._w((-1, 1)[i] * 0.10, 0.88, 0.0)
+            hip = self._w((-1, 1)[i] * 0.10, 0.88, 0.0, hip_yaw)
             hip, knee = solve_elbow(hip, foot, _sub(self._w(0, 0, 1.0), self._w(0, 0, 0)), THIGH, SHIN)
             self.thighs[i].between(hip, knee)
             self.shins[i].between(knee, foot)
@@ -231,20 +232,21 @@ class Avatar:
     def update_mirror(self, dt: float, J: dict, paddle_rot) -> None:
         """Pose from game3d.control.mirror_joints() (world joint positions copied from the real body).
 
+        The pelvis turns with the real hips and the chest with the shoulders; the waist twists
+        between them (game3d.control.torso_rotations).
         No smoothing here: the joints are already drawn between camera frames (game3d.motion);
         smoothing them again would only add lag."""
-        from pong3d.protocol import q_from_axes, q_norm
         from ursina import Quat
         sm = {k: v for k, v in J.items() if isinstance(v, tuple) and len(v) == 3}
         up = _norm(sm["up"])
         fwd = _norm(_cross(sm["right"], up))
-        right = _cross(up, fwd)
-        q = Quat(*q_norm(q_from_axes(right, up, fwd)))
         pelvis = sm["pelvis"]
         self.bx, self.z = pelvis[0], pelvis[2]
-        self.pelvis.position, self.pelvis.quaternion = pelvis, q
-        self.waist.position, self.waist.quaternion = _add(pelvis, _mul(up, 0.15)), q
-        self.torso.position, self.torso.quaternion = _add(_add(pelvis, _mul(up, 0.33)), _mul(fwd, 0.02)), q
+        waist_up = q_axes(J["q_waist"])[1]
+        self.pelvis.position, self.pelvis.quaternion = pelvis, Quat(*J["q_pelvis"])
+        self.waist.position, self.waist.quaternion = _add(pelvis, _mul(waist_up, 0.15)), Quat(*J["q_waist"])
+        self.torso.position = _add(_add(pelvis, _mul(up, 0.33)), _mul(fwd, 0.02))
+        self.torso.quaternion = Quat(*J["q_chest"])
         sh_c = sm["sh_c"]
         head = _add(_add(sh_c, _mul(up, 0.21)), _mul(fwd, 0.03))
         self.neck.between(_add(sh_c, _mul(up, 0.02)), head)
@@ -265,7 +267,7 @@ class Avatar:
             up_b.between(s_, e)
             fo.between(e, w)
             js.position, je.position, hd.position = s_, e, tip
-        self._legs(dt)
+        self._legs(dt, J["pelvis_yaw"])
 
 
 def _norm(a):

@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from typing import Sequence, Tuple
 
-from pong3d.protocol import q_axes, q_from_axis_angle, q_look, q_mul, q_slerp
+from pong3d.protocol import q_axes, q_from_axes, q_from_axis_angle, q_look, q_mul, q_norm, q_slerp
 
 from .rally import BOT_NORMAL
 
@@ -130,11 +130,54 @@ def _mid(a, b):
     return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
 
 
+TWIST_MAX = math.radians(60)  # shoulders turned against the hips: more than a human waist allows
+HIPS_FOLLOW = 0.5             # hips out of the picture: they turn half as much as the shoulders
+
+
+def _yaw(right) -> float:
+    """How far a body part is turned about the vertical, from its right axis (+ = right side back)."""
+    return math.atan2(-right[2], right[0])
+
+
+def _wrap(a: float) -> float:
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def pelvis_yaw(joints: dict, chest_yaw: float) -> float:
+    """The pelvis turns with the real hip line, within TWIST_MAX of the chest.
+
+    Hips swapped by Pose (the line points backward) are turned back; hips out of the
+    picture follow the shoulders by HIPS_FOLLOW."""
+    if "lh" in joints and "rh" in joints:
+        dx, dz = joints["rh"][0] - joints["lh"][0], joints["rh"][2] - joints["lh"][2]
+        if math.hypot(dx, dz) > 0.05:
+            twist = _wrap(math.atan2(-dz, dx) - chest_yaw)
+            if abs(twist) > math.pi / 2:
+                twist = _wrap(twist + math.pi)
+            return chest_yaw + max(-TWIST_MAX, min(TWIST_MAX, twist))
+    return HIPS_FOLLOW * chest_yaw
+
+
+def torso_rotations(right: Vec3, up: Vec3, joints: dict) -> dict:
+    """Orientations of the pelvis, waist and chest (quaternions) for the mirror avatar.
+
+    The chest copies the shoulder line and the spine (right, up); the pelvis stays upright
+    and turns with the hip line; the waist is halfway between, so the body twists."""
+    chest = q_norm(q_from_axes(right, up, _cross(right, up)))
+    chest_yaw = _yaw(right)
+    yaw = pelvis_yaw(joints, chest_yaw)
+    pr, pu = (math.cos(yaw), 0.0, -math.sin(yaw)), (0.0, 1.0, 0.0)
+    pelvis = q_norm(q_from_axes(pr, pu, _cross(pr, pu)))
+    return {"q_pelvis": pelvis, "q_waist": q_slerp(pelvis, chest, 0.5), "q_chest": chest,
+            "pelvis_yaw": yaw, "chest_yaw": chest_yaw}
+
+
 def mirror_joints(joints: dict, root_x: float, hand: int = 1, z: float = AVATAR_Z) -> dict:
     """Avatar joint positions (world) that copy the real joints' directions.
 
     joints: PlayerState.body.joints (real, player axes, hips at the origin).
     Returns pelvis, sh_c (shoulder center), up (torso direction), right (shoulder line),
+    the torso rotations (torso_rotations: q_pelvis, q_waist, q_chest, pelvis_yaw, chest_yaw),
     and for each side 'l'/'r' (when Pose sees that arm) s, e, w, tip; plus 'paddle_pos' and
     'paddle_up' for the playing hand (or None).
     """
@@ -150,6 +193,7 @@ def mirror_joints(joints: dict, root_x: float, hand: int = 1, z: float = AVATAR_
     right = _vnorm(_vsub(right, _vmul(up, sum(r * u for r, u in zip(right, up)))), (1.0, 0.0, 0.0))
     sh_c = _vadd(pelvis, _vmul(up, TORSO_LEN))
     out.update(pelvis=pelvis, sh_c=sh_c, up=up, right=right)
+    out.update(torso_rotations(right, up, J))
     for side, sign in (("l", -1.0), ("r", 1.0)):
         s_av = _vadd(sh_c, _vmul(right, sign * SHOULDER_HALF))
         out[side + "s"] = s_av

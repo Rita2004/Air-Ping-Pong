@@ -42,7 +42,7 @@ mindmap
       Two processes over UDP
       PlayerState protocol v1
       Replays and synthetic data
-      95 unit tests
+      102 unit tests
 ```
 
 | | |
@@ -52,7 +52,7 @@ mindmap
 | ML model | stroke classifier (forehand, backhand, smash, none), scikit-learn |
 | Output of the tracker | `PlayerState` JSON over UDP, about 30 Hz, about 470 bytes |
 | Game engine | Ursina (Panda3D); ball physics in 1/240 s substeps |
-| Code | about 7,800 lines of Python, 95 unit tests |
+| Code | about 7,900 lines of Python, 102 unit tests |
 
 The pipeline is deliberately **modular rather than end-to-end**. Pre-trained deep networks find the keypoints; explicit geometry turns them into a calibrated 3D pose; a small classical model, trained on our own recordings, recognizes the strokes. The stroke dataset holds a few hundred examples, and each stage can be measured on its own, which is what the report needs.
 
@@ -160,7 +160,7 @@ flowchart LR
 | `game3d/` | Dev B | rules, physics, opponent, avatar, motion between camera frames, 3D scene, inputs (tracker, mouse, bot) |
 | `pong3d/` | both | `PlayerState` and its JSON codec, quaternion helpers, UDP transport, mock swings, two-bone IK |
 | `tools/` | both | calibration, filter measurements, dataset recording and review, training, replays |
-| `tests/` | both | 95 unit tests that need no webcam and no window |
+| `tests/` | both | 102 unit tests that need no webcam and no window |
 
 ## 4. Where DL, ML and CV sit
 
@@ -399,7 +399,22 @@ $$
 \mathbf w = \mathbf e + \ell_{\text{fore}}\,\frac{\mathbf W - \mathbf E}{\lVert \mathbf W - \mathbf E \rVert}
 $$
 
-(capitals: real joints; lowercase: avatar joints). The torso direction comes from hips → shoulders, the shoulder line from left → right shoulder. The paddle sits 15 cm beyond the avatar's wrist, along the hand. Its face is chosen like a real player's: forehand face forward on the playing side, backhand across the body.
+(capitals: real joints; lowercase: avatar joints). The spine direction comes from hips → shoulders, the shoulder line from left → right shoulder. The paddle sits 15 cm beyond the avatar's wrist, along the hand. Its face is chosen like a real player's: forehand face forward on the playing side, backhand across the body.
+
+**Torso twist.** In a stroke the shoulders turn further than the hips, and the waist twists between them. The avatar has three torso parts, each with its own rotation (`game3d.control.torso_rotations`):
+
+- the **chest** copies the spine and the shoulder line (above);
+- the **pelvis** stays upright and turns about the vertical with the real hip line;
+- the **waist** is halfway between them: $q_{\text{waist}} = \operatorname{slerp}(q_{\text{pelvis}}, q_{\text{chest}}, \tfrac12)$.
+
+With $\psi(\mathbf r) = \operatorname{atan2}(-r_z, r_x)$ the turn of a part whose right axis is $\mathbf r$ (positive when the right side goes back):
+
+$$
+\delta = \operatorname{wrap}\!\big(\psi(\mathbf{RH} - \mathbf{LH}) - \psi_{\text{chest}}\big), \qquad
+\psi_{\text{pelvis}} = \psi_{\text{chest}} + \operatorname{clamp}\!\big(\delta,\ -60^\circ,\ 60^\circ\big)
+$$
+
+A twist above 90° means Pose swapped the left and right hip: the hip line is turned back by 180° first. When the hips are out of the picture, $\psi_{\text{pelvis}} = \tfrac12\,\psi_{\text{chest}}$. The legs start from the turned pelvis; the feet stay planted. `tests/test_game.py` (`TestTorsoTwist`) checks it: shoulders turned 40° and hips 15° give a chest at 40°, a pelvis at 15° and a waist at 27.5°, each within 1.5°.
 
 **Easy and full modes.** The paddle position is given, and the arm is solved backward with **two-bone IK** (`pong3d.mock.solve_elbow`). With $d = \lVert \mathbf w - \mathbf s \rVert$ and the law of cosines:
 
@@ -757,7 +772,7 @@ flowchart TB
 | `tests/test_protocol.py` | 19 | JSON codec, datagram size, quaternion axes, interpolation, mock swings, UDP loopback, replay |
 | `tests/test_perception.py` | 31 | One-Euro filters, perspective-correct features, calibration, hand choice, wrist fallback, quick setup, swing detection, body filter |
 | `tests/test_gestures.py` | 4 | window features, train then recognize live, quiet when still, old models refused |
-| `tests/test_game.py` | 30 | flight and bounces, paddle contact and tunnelling, aim help, rules, opponent, controls, mirror avatar, raise-hand switch |
+| `tests/test_game.py` | 37 | flight and bounces, paddle contact and tunnelling, aim help, rules, opponent, controls, mirror avatar, torso twist, raise-hand switch |
 | `tests/test_motion.py` | 11 | avatar between camera frames: lag, stepping, irregularity and overshoot before and after, at 30 and 20 Hz, on time and with late packets; stale tracker, repeated frames, joints that come and go |
 
 ```powershell
@@ -771,7 +786,7 @@ Every test runs without a webcam and without opening a window: synthetic landmar
 **Motion**
 
 - *Stepped motion*: done, section 9.1. Still to do: measure it with the webcam (`--motion-log`).
-- *Rigid torso*: pelvis, waist and chest share one rotation, so the hips never turn against the shoulders. Give the pelvis its own orientation (from the hip line) and blend the waist between pelvis and chest.
+- *Rigid torso*: done, section 6.8 (torso twist). Pose estimates the depth of the hips less well than that of the shoulders: check with the webcam that the pelvis does not shake.
 - *Fixed height and depth*: the pelvis stays at 0.92 m and at a fixed z. Crouching and stepping forward or back can be read from the image, like the sideways position.
 - *Procedural legs*: knees and ankles are not sent; the feet move only after the body has moved 20 cm.
 - *Fixed wrist*: in mirror mode, the paddle face follows a forehand / backhand rule. The palm plane from the hand model (section 6.4) could tilt it.

@@ -265,6 +265,79 @@ class TestMirror(unittest.TestCase):
         self.assertGreater(normal[2], 0.9)       # forehand side: red face to the opponent
 
 
+def _turn(p, deg):
+    """Turn a point about the vertical axis; positive = the right side goes back (away from the table)."""
+    a = math.radians(deg)
+    c, s = math.cos(a), math.sin(a)
+    return (p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c)
+
+
+def _yaw_deg(q):
+    """How far a body part is turned, from its right axis (same sign as _turn)."""
+    from pong3d.protocol import q_axes
+    r = q_axes(q)[0]
+    return math.degrees(math.atan2(-r[2], r[0]))
+
+
+class TestTorsoTwist(unittest.TestCase):
+    """Objective 2: hips and shoulders turn separately, the waist twists between them."""
+
+    def pose(self, shoulders_deg, hips_deg, hips=True, swap=False):
+        J = dict(TestMirror.J)
+        for k in ("ls", "rs", "le", "re", "lw", "rw", "ri"):
+            J[k] = _turn(J[k], shoulders_deg)
+        J["lh"], J["rh"] = _turn(J["lh"], hips_deg), _turn(J["rh"], hips_deg)
+        if swap:
+            J["lh"], J["rh"] = J["rh"], J["lh"]
+        if not hips:
+            del J["lh"], J["rh"]
+        from game3d.control import mirror_joints
+        return mirror_joints(J, 0.0)
+
+    def test_hips_and_shoulders_turn_separately(self):
+        o = self.pose(40, 15)
+        self.assertAlmostEqual(_yaw_deg(o["q_chest"]), 40, delta=1)
+        self.assertAlmostEqual(_yaw_deg(o["q_pelvis"]), 15, delta=1)
+        self.assertAlmostEqual(_yaw_deg(o["q_waist"]), 27.5, delta=1.5)    # halfway: the twist
+
+    def test_facing_the_camera_nothing_changes(self):
+        from pong3d.protocol import q_axes
+        o = self.pose(0, 0)
+        for part in ("q_pelvis", "q_waist", "q_chest"):
+            for a, b in zip(q_axes(o[part])[0], (1.0, 0.0, 0.0)):
+                self.assertAlmostEqual(a, b, places=4)
+
+    def test_chest_still_copies_the_shoulders(self):
+        from pong3d.protocol import q_axes
+        o = self.pose(35, 10)
+        right, up, _ = q_axes(o["q_chest"])
+        for a, b in zip(right, o["right"]):
+            self.assertAlmostEqual(a, b, places=4)
+        for a, b in zip(up, o["up"]):
+            self.assertAlmostEqual(a, b, places=4)
+
+    def test_pelvis_stays_upright_when_leaning(self):
+        from game3d.control import mirror_joints
+        from pong3d.protocol import q_axes
+        J = {k: (v[0], v[1], v[2] + (0.2 if k[1] in "sewi" else 0.0)) for k, v in TestMirror.J.items()}
+        o = mirror_joints(J, 0.0)                          # shoulders 20 cm forward of the hips
+        self.assertGreater(q_axes(o["q_chest"])[1][2], 0.3)               # the chest leans forward
+        for a, b in zip(q_axes(o["q_pelvis"])[1], (0.0, 1.0, 0.0)):
+            self.assertAlmostEqual(a, b, places=6)
+
+    def test_hips_out_of_the_picture_turn_half_as_much(self):
+        o = self.pose(40, 0, hips=False)
+        self.assertAlmostEqual(_yaw_deg(o["q_pelvis"]), 20, delta=1)
+
+    def test_swapped_hips_are_recognised(self):
+        o = self.pose(40, 15, swap=True)                   # Pose mixed up left and right hip
+        self.assertAlmostEqual(_yaw_deg(o["q_pelvis"]), 15, delta=1)
+
+    def test_twist_is_limited(self):
+        o = self.pose(70, -10)                             # 80 degrees: no human waist does that
+        self.assertAlmostEqual(_yaw_deg(o["q_chest"]) - _yaw_deg(o["q_pelvis"]), 60, delta=1)
+
+
 class TestRaiseHandSwitch(unittest.TestCase):
     def joints(self, up):
         return {"ls": (-0.18, 0.5, 0.0), "lw": (-0.2, 0.75 if up else 0.05, 0.1)}

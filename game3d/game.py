@@ -12,8 +12,11 @@ paddle is there); the white circle is your hit zone. Rules and physics: game3d.r
 game3d.physics (no graphics, unit-tested). This file only draws and wires the inputs.
 """
 import argparse
+import csv
 import sys
+import time
 from collections import deque
+from pathlib import Path
 
 from ursina import (AmbientLight, Circle, DirectionalLight, EditorCamera, Entity, Quat, Text, Texture, Ursina,
                     Vec2, Vec3, application, camera, color, mouse, window)
@@ -24,6 +27,7 @@ from game3d.control import (BODY_GAIN, EASY_NORMAL, HIT_PLANE_Z, RaiseHandSwitch
                             easy_forward_speed, easy_position, mirror_joints, paddle_rot_from_hand, speed)
 from game3d.rally import BOT_NORMAL, DIFFICULTY, BotPaddle, Rally, crossing_point
 from game3d.figures import Avatar, follow_through_offset, natural_paddle_rot
+from game3d.motion import MotionPredictor
 from game3d.viewer import build_paddle, build_table
 from pong3d.protocol import TABLE_HEIGHT, TABLE_LENGTH, TABLE_WIDTH, Gesture, q_axes, q_look
 from pong3d.transport import UdpReceiver, parse_addr
@@ -60,9 +64,15 @@ class TrackerInput:
         self._prev_t = None
         self._seq = None
         self._vel = (0.0, 0.0, 0.0)
+        self.motion = MotionPredictor()   # body joints between camera frames (mirror mode)
 
     def recenter(self) -> None:
         self.x0 = None
+
+    def _mirror(self, joints: dict, body_x: float) -> dict:
+        """Avatar joints copying these real joints, the body moved sideways (amplified) from the middle."""
+        root_x = max(-0.9, min(0.9, BODY_GAIN * self.sensitivity * (body_x - self.x0)))
+        return mirror_joints(joints, root_x, self.hand)
 
     def get(self, dt, rally):
         latest = self.rx.latest()
@@ -75,21 +85,28 @@ class TrackerInput:
         power = SMASH_POWER if latest.gesture == Gesture.SMASH and latest.gesture_conf >= 0.6 else 1.0
         if self.control == "mirror" and latest.body is not None:
             # your avatar copies your body; the paddle is in its hand (works even when the hand blurs).
-            # Newest data, no render delay: the avatar smooths the 30 Hz steps itself (less lag).
             b = latest.body
             if self.x0 is None:
                 self.x0 = b.x
-            root_x = max(-0.9, min(0.9, BODY_GAIN * self.sensitivity * (b.x - self.x0)))
-            J = mirror_joints(b.joints, root_x, self.hand)
+            if latest.seq != self._seq:                # a new camera frame
+                self._seq = latest.seq
+                arrived = time.perf_counter() - self.rx.age()
+                self.motion.push(latest.t, {**b.joints, "_x": (b.x, 0.0, 0.0)}, arrived)
+                measured = self._mirror(b.joints, b.x)["paddle_pos"]
+                if measured is not None:               # paddle velocity over the frame's real time step
+                    if self._prev_pos is not None and self._prev_t is not None and latest.t > self._prev_t:
+                        raw = tuple((a - c) / (latest.t - self._prev_t) for a, c in zip(measured, self._prev_pos))
+                        self._vel = tuple(v + (r - v) * 0.6 for v, r in zip(self._vel, raw))
+                    self._prev_pos, self._prev_t = measured, latest.t
+            # 30 poses/s, 60+ frames/s: draw the body where it is now, not where it was at the
+            # last camera frame, so it moves on every frame (game3d.motion, objective 1)
+            joints = self.motion.predict(time.perf_counter(), dt)
+            x = joints.pop("_x", (b.x,))[0]
+            J = self._mirror(joints, x)
             if J["paddle_pos"] is not None:
                 pos = J["paddle_pos"]
-                rot = paddle_rot_from_hand(pos, J["paddle_up"], root_x, self.hand)
+                rot = paddle_rot_from_hand(pos, J["paddle_up"], J["pelvis"][0], self.hand)
                 self.mirror, self.rot, self.state = (J, rot), None, latest
-                if latest.seq != self._seq:            # a new camera frame: velocity over its real time step
-                    if self._prev_pos is not None and self._prev_t is not None and latest.t > self._prev_t:
-                        raw = tuple((a - c) / (latest.t - self._prev_t) for a, c in zip(pos, self._prev_pos))
-                        self._vel = tuple(v + (r - v) * 0.6 for v, r in zip(self._vel, raw))
-                    self._prev_pos, self._prev_t, self._seq = pos, latest.t, latest.seq
                 vel = (self._vel[0], self._vel[1], max(self._vel[2], 1.5))   # a small push forward helps
                 return Paddle(pos, q_axes(rot)[2], vel), power
         if not latest.tracking:
@@ -206,6 +223,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--paddle", default="udp:5005", help="udp:PORT (tracker), mouse or bot")
     ap.add_argument("--left-handed", action="store_true", help="camera and avatar for a left-handed player")
+    ap.add_argument("--motion-log", metavar="CSV",
+                    help="write where the paddle hand is drawn on every frame; check the smoothness "
+                         "with: python -m game3d.motion CSV")
     # developer options (kept out of the way: the game itself has no settings to choose)
     hidden = argparse.SUPPRESS
     ap.add_argument("--assist", type=float, default=ASSIST_ON, help=hidden)    # 0 = pure physics
@@ -222,6 +242,14 @@ def main(argv=None):
     ap.add_argument("--shot-frame", type=int, default=120, help=argparse.SUPPRESS)
     ap.add_argument("--debug-camera", help=argparse.SUPPRESS)   # "x,y,z,look_x,look_y,look_z"
     a = ap.parse_args(argv)
+
+    log_file, motion_log = None, None
+    if a.motion_log:                     # line-buffered: complete even if the window is closed abruptly
+        Path(a.motion_log).parent.mkdir(parents=True, exist_ok=True)
+        log_file = open(a.motion_log, "w", newline="", encoding="utf-8", buffering=1)
+        motion_log = csv.writer(log_file)
+        motion_log.writerow(["t", "x", "y", "z", "seq"])
+        print(f"motion log: {a.motion_log}  (check it with: python -m game3d.motion {a.motion_log})")
 
     if a.paddle == "mouse":
         inp = MouseInput()
@@ -338,6 +366,9 @@ def main(argv=None):
             full = real is not None and inp.rot is not None
             pole = tuple(e - q for e, q in zip(real.elbow, real.shoulder)) if real is not None else None
             me.update(dt, draw_pos, rot, shoulder=real.shoulder if full else None, pole=pole)
+        if motion_log is not None and pad is not None:
+            motion_log.writerow([f"{time.perf_counter():.4f}", *(f"{c:.4f}" for c in paddle_e.position),
+                                 getattr(inp.state, "seq", "")])
 
         # the opponent, same rules
         if opp is not None and rally.opponent_paddle is not None:
@@ -456,6 +487,8 @@ def main(argv=None):
     inp.close()
     if feed is not None:
         feed.close()
+    if log_file is not None:
+        log_file.close()
     return 0
 
 

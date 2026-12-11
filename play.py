@@ -27,6 +27,8 @@ def main(argv=None):
     mode.add_argument("--bot", action="store_true", help="automatic player, no webcam")
     ap.add_argument("--camera", type=int, default=0, help="webcam number (try 1 if 0 is the wrong one)")
     ap.add_argument("--left-handed", action="store_true")
+    ap.add_argument("--motion-log", metavar="CSV",
+                    help="write where the paddle hand is drawn on every frame (python -m game3d.motion CSV)")
     hidden = argparse.SUPPRESS            # developer options, passed to the game as they are
     ap.add_argument("--assist", help=hidden)
     ap.add_argument("--control", help=hidden)
@@ -35,7 +37,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     game = [sys.executable, "-m", "game3d.game"]
-    for flag, value in (("--assist", a.assist), ("--control", a.control)):
+    for flag, value in (("--assist", a.assist), ("--control", a.control), ("--motion-log", a.motion_log)):
         if value is not None:
             game += [flag, value]
     if a.lighting:

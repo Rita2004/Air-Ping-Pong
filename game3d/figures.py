@@ -229,17 +229,13 @@ class Avatar:
 
     # -- mirror mode: copy the real body ------------------------------------------
     def update_mirror(self, dt: float, J: dict, paddle_rot) -> None:
-        """Pose from game3d.control.mirror_joints() (world joint positions copied from the real body)."""
+        """Pose from game3d.control.mirror_joints() (world joint positions copied from the real body).
+
+        No smoothing here: the joints are already drawn between camera frames (game3d.motion);
+        smoothing them again would only add lag."""
         from pong3d.protocol import q_from_axes, q_norm
         from ursina import Quat
-        sm = getattr(self, "_mj", {})
-        for k, v in J.items():
-            if isinstance(v, tuple) and len(v) == 3:
-                sm[k] = _smooth(sm[k], v, dt, 0.02) if k in sm else v    # just evens out the 30 Hz steps
-        for k in list(sm):
-            if k not in J or J[k] is None:
-                del sm[k]
-        self._mj = sm
+        sm = {k: v for k, v in J.items() if isinstance(v, tuple) and len(v) == 3}
         up = _norm(sm["up"])
         fwd = _norm(_cross(sm["right"], up))
         right = _cross(up, fwd)

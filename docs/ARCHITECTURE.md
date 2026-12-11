@@ -42,7 +42,7 @@ mindmap
       Two processes over UDP
       PlayerState protocol v1
       Replays and synthetic data
-      84 unit tests
+      95 unit tests
 ```
 
 | | |
@@ -52,7 +52,7 @@ mindmap
 | ML model | stroke classifier (forehand, backhand, smash, none), scikit-learn |
 | Output of the tracker | `PlayerState` JSON over UDP, about 30 Hz, about 470 bytes |
 | Game engine | Ursina (Panda3D); ball physics in 1/240 s substeps |
-| Code | about 7,400 lines of Python, 84 unit tests |
+| Code | about 7,800 lines of Python, 95 unit tests |
 
 The pipeline is deliberately **modular rather than end-to-end**. Pre-trained deep networks find the keypoints; explicit geometry turns them into a calibrated 3D pose; a small classical model, trained on our own recordings, recognizes the strokes. The stroke dataset holds a few hundred examples, and each stage can be measured on its own, which is what the report needs.
 
@@ -140,7 +140,7 @@ flowchart LR
         synth --> raw
     end
     subgraph game3d["game3d/: game"]
-        game --> control & figures & rally & camera_feed & viewer
+        game --> control & figures & rally & camera_feed & viewer & motion
         figures --> control
         control --> rally
         rally --> physics & opponent
@@ -157,10 +157,10 @@ flowchart LR
 | Package | Owner | Role |
 |---|---|---|
 | `perception/` | Dev A | webcam → landmarks → paddle pose, body joints, stroke events |
-| `game3d/` | Dev B | rules, physics, opponent, avatar, 3D scene, inputs (tracker, mouse, bot) |
+| `game3d/` | Dev B | rules, physics, opponent, avatar, motion between camera frames, 3D scene, inputs (tracker, mouse, bot) |
 | `pong3d/` | both | `PlayerState` and its JSON codec, quaternion helpers, UDP transport, mock swings, two-bone IK |
 | `tools/` | both | calibration, filter measurements, dataset recording and review, training, replays |
-| `tests/` | both | 84 unit tests that need no webcam and no window |
+| `tests/` | both | 95 unit tests that need no webcam and no window |
 
 ## 4. Where DL, ML and CV sit
 
@@ -660,8 +660,8 @@ flowchart TB
     A["camera<br/>30 fps"] --> B["Pose CNN<br/>every frame with play.py"]
     B --> C["BodyFilter<br/>One-Euro, 1.2 Hz + 5 · speed<br/>depth 0.6 Hz"]
     C --> D["UDP 5005<br/>localhost"]
-    D --> E["TrackerInput, mirror mode<br/>newest sample"]
-    E --> F["Avatar smoothing<br/>exponential, τ = 20 ms"]
+    D --> E["TrackerInput, mirror mode<br/>MotionPredictor: each joint moves on<br/>along its velocity, at most 35 ms"]
+    E --> F["mirror_joints + arm IK<br/>no extra smoothing"]
     F --> G["render<br/>60+ fps"]
     D --> H["easy and full modes<br/>UdpReceiver.sample:<br/>interpolation 35 ms in the past"]
     H --> G
@@ -673,11 +673,63 @@ flowchart TB
 | `Capture` scheduling | `--pose-every N` reuses the last Pose result on N−1 frames | N > 1 sends repeated poses |
 | `BodyFilter` | One-Euro per joint | removes tremor, adds about 130 ms of smoothing when still, under 30 ms during a fast move |
 | `UdpReceiver.sample(delay)` | estimates the clock offset (least-delayed packet), interpolates between the two states around `now − delay` | smooth, but `delay` late |
-| `TrackerInput`, mirror | uses the newest state, with no interpolation | low lag, but steps at the camera rate |
-| `Avatar.update_mirror` | exponential smoothing per joint, τ = 20 ms | rounds the 30 Hz steps only a little |
+| `TrackerInput`, mirror | `MotionPredictor` (`game3d/motion.py`): draws every joint where it should be at the drawn frame, between two camera frames | moves on every drawn frame, and less lag than drawing the newest pose |
+| `Avatar.update_mirror` | copies the predicted joints, no smoothing of its own | smoothing twice would only add lag |
 
-> [!TIP]
-> This chain decides how fluid the avatar looks. The render loop runs at 60+ fps but receives 30 poses per second, so in mirror mode each pose stays on screen for two frames. Section 11 lists what to change.
+### 9.1 Between two camera frames: `MotionPredictor`
+
+The render loop runs at 60+ fps but receives 30 poses per second. Drawing the newest pose (the game before this change) showed each pose for two frames: the avatar moved in steps. The predictor moves each joint on along its last velocity until the next pose arrives:
+
+$$
+v_n = \frac{p_n - p_{n-1}}{t_n - t_{n-1}}, \qquad
+r_n = \min\!\left(1,\ \frac{\lVert v_n\rVert}{\lVert v_{n-1}\rVert}\right)
+$$
+
+$$
+\hat p(t) = p_n + v_n \cdot \min\!\big(t - a_n,\ H\, r_n\big)
+$$
+
+$$
+d_k = d_{k-1} + \left(1 - e^{-\Delta t_k/\tau}\right)\big(\hat p(t_k) - d_{k-1}\big), \qquad \tau = 0.6\ \overline{(t_n - t_{n-1})}
+$$
+
+- $p_n$, $t_n$: newest joint position and the time its frame was filmed (tracker clock); $a_n$: when its packet **arrived** (game clock). Counting from the arrival, a packet that comes in late is still followed for the full horizon, so the hand does not stop for a moment.
+- $H = 35$ ms: the horizon, just over one camera frame. $r_n$ shrinks it when the joint slows down, so a swing that stops dead overshoots by a few millimetres only.
+- $d_k$: the drawn position at frame $k$. The smoothing hides the small correction when a new pose lands; $\tau$ follows the measured tracker rate (20 ms at 30 Hz, 30 ms at 20 Hz).
+- After 0.25 s without a new pose, the joints go back to their last measured position and hold still. The body's sideways position goes through the same predictor.
+
+**How it is measured.** Two scores need no ground truth, so they work on any recording of the drawn hand:
+
+$$
+\text{stepping} = \frac{\text{mean drawn speed, frames with no new pose}}{\text{mean drawn speed, frames with a new pose}}
+$$
+
+$$
+\text{irregularity} = \frac{\sum_k \lvert v_k - v_{k-1}\rvert}{\sum_k v_k}
+$$
+
+Stepping is 1 when the hand moves as much between camera frames as when one arrives, about 0.4 when each pose is shown twice. Irregularity ($v_k$ = drawn speed at frame $k$, moving frames only) also counts tracker noise and real changes of speed: compare it before and after on the same recording, not against a fixed number. `tests/test_motion.py` also measures the lag (best time shift against the true movement) and the overshoot after a 2 m/s movement that stops dead.
+
+| Case (simulation, `tests/test_motion.py`) | Lag | Stepping | Irregularity | Overshoot |
+|---|---|---|---|---|
+| 30 Hz, on time | 38 → **30** ms | 0.42 → **1.00** | 0.77 → **0.15** | 4 → 5 mm |
+| 30 Hz, packets 0–15 ms late, uneven frame times | 54 → **38** ms | 0.41 → **0.97** | 0.75 → **0.23** | 6 → 13 mm |
+| 20 Hz, on time | 48 → **42** ms | 0.31 → **0.93** | 0.99 → **0.16** | 5 → 6 mm |
+| 20 Hz, late packets, uneven frame times | 64 → **52** ms | 0.30 → **0.80** | 0.99 → **0.29** | 6 → 8 mm |
+
+Before → after. Targets checked by the tests at 30 Hz: lag not above before (and ≤ 30 ms on time), stepping ≥ 0.8, irregularity ≤ 0.25, overshoot ≤ 15 mm.
+
+Through the real game, with a synthetic session replayed by the tracker (`tools.synth_raw`, then `perception.hand_sender --raw`) into `game3d.game` off-screen at 60 fps: stepping 0.42 → **0.86**, irregularity 0.80 → **0.32**, lag behind the camera frames 28 → **14** ms. These are synthetic data; to measure with the webcam:
+
+```powershell
+python play.py --motion-log recordings/motion_webcam.csv
+```
+
+```powershell
+python -m game3d.motion recordings/motion_webcam.csv
+```
+
+The log has one row per drawn frame: time, drawn position of the paddle hand, and the tracker frame it comes from.
 
 ## 10. Tools, data and tests
 
@@ -697,6 +749,7 @@ flowchart TB
     mg["tools.mock_generate"] --> mr[("recordings/<br/>mock_swings.jsonl")]
     mr --> rp["tools.replay"] -- "UDP 5005" --> gv["game3d.game<br/>game3d.viewer"]
     hs -- "UDP 5005" --> rc["tools.record"] --> sj[("recordings/<br/>session*.jsonl")]
+    gv -- "--motion-log" --> ml[("recordings/<br/>motion_*.csv")] --> gmo["game3d.motion<br/>stepping, irregularity"]
 ```
 
 | Test file | Tests | Covers |
@@ -705,6 +758,7 @@ flowchart TB
 | `tests/test_perception.py` | 31 | One-Euro filters, perspective-correct features, calibration, hand choice, wrist fallback, quick setup, swing detection, body filter |
 | `tests/test_gestures.py` | 4 | window features, train then recognize live, quiet when still, old models refused |
 | `tests/test_game.py` | 30 | flight and bounces, paddle contact and tunnelling, aim help, rules, opponent, controls, mirror avatar, raise-hand switch |
+| `tests/test_motion.py` | 11 | avatar between camera frames: lag, stepping, irregularity and overshoot before and after, at 30 and 20 Hz, on time and with late packets; stale tracker, repeated frames, joints that come and go |
 
 ```powershell
 python -m unittest discover -s tests -t .
@@ -716,7 +770,7 @@ Every test runs without a webcam and without opening a window: synthetic landmar
 
 **Motion**
 
-- *Stepped motion*: render the avatar from a short history of samples (extrapolate with the joint velocity, or interpolate one camera frame in the past) instead of the newest sample.
+- *Stepped motion*: done, section 9.1. Still to do: measure it with the webcam (`--motion-log`).
 - *Rigid torso*: pelvis, waist and chest share one rotation, so the hips never turn against the shoulders. Give the pelvis its own orientation (from the hip line) and blend the waist between pelvis and chest.
 - *Fixed height and depth*: the pelvis stays at 0.92 m and at a fixed z. Crouching and stepping forward or back can be read from the image, like the sideways position.
 - *Procedural legs*: knees and ankles are not sent; the feet move only after the body has moved 20 cm.

@@ -24,7 +24,7 @@ conda deactivate                          # only if your prompt shows (base): do
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1                # if refused: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 python -m pip install -r requirements.txt
-python -m unittest discover -s tests -t . # 84 tests, all should pass
+python -m unittest discover -s tests -t . # 95 tests, all should pass
 python -m tools.download_models           # hand and pose models -> models/
 ```
 
@@ -125,12 +125,13 @@ game3d/                 Dev B: the game
   figures.py            3D people: you (see-through, copying your body) and the opponent
   game.py               Ursina scene, inputs (tracker / mouse / bot), guides, HUD
   control.py            mirror / easy / full control: how your body drives the avatar and paddle
+  motion.py             the avatar between camera frames, and how smooth it is (--motion-log)
   camera_feed.py        the camera picture shown inside the game
   viewer.py             replay viewer for PlayerState recordings
 pong3d/                 shared: protocol (PlayerState), UDP transport, mock swing generator
 tools/                  calibrate, jitter, record_gestures, gesture_data, train_gestures,
                         synth_raw, mock_generate, replay, record, download_models
-tests/                  84 unit tests (protocol, perception, gestures, physics, rules, controls)
+tests/                  95 unit tests (protocol, perception, gestures, physics, rules, controls, motion)
 docs/                   ARCHITECTURE.md (diagrams), PROTOCOL.md (the message), EVALUATION.md (the report plan)
 recordings/             mock PlayerState streams (no webcam needed)
 models/  calib/  data/  reports/    created by the tools (models, calibration, datasets, results)
